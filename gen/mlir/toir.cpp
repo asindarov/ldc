@@ -12,9 +12,6 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include <iterator>
-#include <mlir/IR/Block.h>
-#include <mlir/IR/OpDefinition.h>
 #if LDC_MLIR_ENABLED
 
 #include "dmd/declaration.h"
@@ -24,6 +21,8 @@
 #include "dmd/mtype.h"
 #include "dmd/visitor.h"
 #include "gen/logger.h"
+#include "gen/mlir/binops.h"
+#include "gen/mlir/helpers.h"
 #include "gen/mlir/irgen.h"
 #include "gen/mlir/types.h"
 #include "llvm/ADT/APInt.h"
@@ -40,24 +39,6 @@ using namespace dmd;
 namespace ldc {
 
 namespace {
-
-bool isInteger(Type *t) {
-  Type *bt = t->toBasetype();
-  return bt->isTypeBasic() && isIntegral(bt);
-}
-
-bool isFloat(Type *t) {
-  Type *bt = t->toBasetype();
-
-  return bt->isTypeBasic() && isReal(bt);
-}
-
-bool isUnsignedInteger(Type *t) { return isUnsigned(t->toBasetype()); }
-static Expression *skipOverCasts(Expression *e) {
-  while (auto ce = e->isCastExp())
-    e = ce->e1;
-  return e;
-}
 
 class ToMLIRLValueVisitor : public Visitor {
   MLIRGen &gen;
@@ -189,24 +170,6 @@ public:
 
   template <typename SignedOp, typename UnsignedOp = SignedOp,
             typename FloatOp = void>
-  mlir::Value emitBinOp(Type *opType, mlir::Value lhs, mlir::Value rhs,
-                        mlir::Location loc) {
-    if constexpr (!std::is_void_v<FloatOp>) {
-      if (isFloat(opType)) {
-        return gen.builder.create<FloatOp>(loc, lhs, rhs);
-      }
-    }
-
-    // not float
-    if (isUnsignedInteger(opType)) {
-      return gen.builder.create<UnsignedOp>(loc, lhs, rhs);
-    }
-
-    return gen.builder.create<SignedOp>(loc, lhs, rhs);
-  }
-
-  template <typename SignedOp, typename UnsignedOp = SignedOp,
-            typename FloatOp = void>
   void binAssign(BinAssignExp *e) {
     // byte c; c += 1; is transformed into cast(int)c += 1,
     // cast(int)c is rvalue and cannot be used as lvalue hence
@@ -240,8 +203,8 @@ public:
     if (!lhs)
       return;
 
-    mlir::Value res =
-        emitBinOp<SignedOp, UnsignedOp, FloatOp>(opType, lhs, rhs, loc);
+    mlir::Value res = emitBinOp<SignedOp, UnsignedOp, FloatOp>(
+        gen.builder, opType, lhs, rhs, loc);
     res = castValue(res, opType, varType, e->loc);
     if (!res)
       return;
@@ -271,7 +234,8 @@ public:
 
     mlir::Location loc = gen.loc(e->loc);
 
-    result = emitBinOp<SignedOp, UnsignedOp, FloatOp>(e->type, lhs, rhs, loc);
+    result = emitBinOp<SignedOp, UnsignedOp, FloatOp>(gen.builder, e->type, lhs,
+                                                      rhs, loc);
   }
 
   template <typename SignedOp, typename UnsignedOp = SignedOp>

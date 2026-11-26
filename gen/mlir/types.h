@@ -6,10 +6,6 @@
 // file for details.
 //
 //===----------------------------------------------------------------------===//
-//
-// Maps D frontend types to MLIR builtin types for the MLIR backend.
-//
-//===----------------------------------------------------------------------===//
 
 #pragma once
 
@@ -29,6 +25,11 @@ namespace ldc {
 /// Returns the MLIR type for the given D type, or a null type (after emitting
 /// an error at `loc`) if the type is not supported by the MLIR backend yet
 mlir::Type toMLIRType(mlir::MLIRContext &context, Type *t, const Loc &loc);
+
+/// Predicates on the D type that drive the signed/unsigned/float dispatch
+bool isInteger(Type *t);
+bool isFloat(Type *t);
+bool isUnsignedInteger(Type *t);
 
 } // namespace ldc
 

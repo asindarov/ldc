@@ -49,6 +49,18 @@ mlir::Type toMLIRType(mlir::MLIRContext &context, Type *t, const Loc &loc) {
   return {};
 }
 
+bool isInteger(Type *t) {
+  Type *bt = t->toBasetype();
+  return bt->isTypeBasic() && isIntegral(bt);
+}
+
+bool isFloat(Type *t) {
+  Type *bt = t->toBasetype();
+  return bt->isTypeBasic() && isReal(bt);
+}
+
+bool isUnsignedInteger(Type *t) { return isUnsigned(t->toBasetype()); }
+
 } // namespace ldc
 
 #endif // LDC_MLIR_ENABLED

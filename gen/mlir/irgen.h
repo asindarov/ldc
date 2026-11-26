@@ -7,8 +7,9 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Entry point of the MLIR backend: walks a D module and emits `func` and
-// `arith` dialect operations.
+// Entry point of the MLIR backend. `MLIRGen` holds the state shared by the
+// per-file generators (declarations.cpp, functions.cpp, statements.cpp,
+// toir.cpp), which implement its `gen*` methods.
 //
 //===----------------------------------------------------------------------===//
 
@@ -41,16 +42,20 @@ public:
   mlir::MLIRContext &context;
   mlir::OpBuilder builder;
 
-  /// Stack slots of parameters and local variables, as rank-0 memrefs
+  /// Stack slots of parameters and local variables
   llvm::DenseMap<VarDeclaration *, mlir::Value> locals;
 
   /// Returns the storage an lvalue denotes
   mlir::Value genLValue(Expression *expr);
 
+  /// Allocates stack slot at the top of the current entry block
   mlir::Value createAlloca(mlir::Type elemType, mlir::Location loc);
 
+  /// Returns the value of an expression converted to `i1`, as `if` and loop
+  /// conditions need it
   mlir::Value genCondition(Expression *expr);
 
+  /// Returns true if a terminator was just emitted at the insertion point
   bool isTerminated();
 
   /// Generates MLIR for the whole module. Returns null (after emitting errors)
