@@ -8,7 +8,7 @@
 //===----------------------------------------------------------------------===//
 //
 // Generates MLIR for D statements: blocks, `if`/`else` as `scf.if`, loops as
-// `scf.while`, and `return`.
+// `scf.for` or `scf.while`, and `return`.
 //
 //===----------------------------------------------------------------------===//
 
@@ -102,7 +102,60 @@ public:
     if (matchCountingLoop(s, countingLoopAnalysis)) {
       emitCountingLoop(s, countingLoopAnalysis);
     } else {
-      // emit scf.while
+      emitWhileLoop(s);
+    }
+  }
+
+  // scf.while : () -> () {
+  //  %c = ... compute condition ...
+  //   scf.condition(%c)
+  // } do {
+  //    ... body ...
+  //    ... increment ...
+  //    scf.yield
+  //  }
+  // Fallback for any `for` the counting-loop matcher rejects, including
+  // `while (c)`, which the frontend rewrites to `for (; c;)`.
+  void emitWhileLoop(ForStatement *s) {
+    mlir::Location loc = gen.loc(s->loc);
+
+    auto whileOp = gen.builder.create<mlir::scf::WhileOp>(
+        loc, /* resultTypes= */ mlir::TypeRange{},
+        /* operands= */ mlir::ValueRange{});
+
+    // "before" region that evaluate the condition, then scf.condition
+    {
+      mlir::OpBuilder::InsertionGuard guard(gen.builder);
+      gen.builder.createBlock(&whileOp.getBefore());
+
+      mlir::Value cond;
+      if (s->condition) {
+        cond = gen.genCondition(s->condition);
+        if (!cond) {
+          return;
+        }
+      } else {
+        // `for (;;)`: loop forever
+        cond = gen.builder.create<mlir::arith::ConstantOp>(
+            loc, gen.builder.getBoolAttr(true));
+      }
+
+      gen.builder.create<mlir::scf::ConditionOp>(loc, cond, mlir::ValueRange{});
+    }
+
+    // "after" region: body, increment, scf.yield
+    {
+      mlir::OpBuilder::InsertionGuard guard(gen.builder);
+      gen.builder.createBlock(&whileOp.getAfter());
+
+      if (s->_body) {
+        gen.genStatement(s->_body);
+      }
+      if (s->increment) {
+        gen.genExpression(s->increment);
+      }
+
+      gen.builder.create<mlir::scf::YieldOp>(gen.loc(s->endloc));
     }
   }
 
@@ -138,6 +191,47 @@ public:
     }
 
     gen.builder.create<mlir::memref::StoreOp>(loc, forOp->getResult(0), slot);
+  }
+
+  // scf.while : () -> () {
+  //    ... body ...
+  //     %c = ... condition ...
+  //     scf.condition(%c)
+  //   } do {
+  //     scf.yield
+  //   }
+  // statement form: do { body } while (cond);
+  void visit(DoStatement *s) override {
+    mlir::Location loc = gen.loc(s->loc);
+
+    auto whileOp = gen.builder.create<mlir::scf::WhileOp>(
+        loc, /* resultTypes= */ mlir::TypeRange{},
+        /* operands= */ mlir::ValueRange{});
+
+    // "before" region: body first, then the condition
+    {
+      mlir::OpBuilder::InsertionGuard guard(gen.builder);
+      gen.builder.createBlock(&whileOp.getBefore());
+
+      if (s->_body) {
+        gen.genStatement(s->_body);
+      }
+
+      mlir::Value cond = gen.genCondition(s->condition);
+      if (!cond) {
+        return;
+      }
+
+      gen.builder.create<mlir::scf::ConditionOp>(gen.loc(s->condition->loc),
+                                                 cond, mlir::ValueRange{});
+    }
+
+    // "after" region: nothing to do, loop back
+    {
+      mlir::OpBuilder::InsertionGuard guard(gen.builder);
+      gen.builder.createBlock(&whileOp.getAfter());
+      gen.builder.create<mlir::scf::YieldOp>(gen.loc(s->endloc));
+    }
   }
 
   void visit(ScopeStatement *s) override {
